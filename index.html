@@ -1,11 +1,383 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Allinallapp</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Allinallapp Maps</title>
+
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;
+ font-family:Arial,sans-serif;
+ background:#101827;
+ color:white;
+}
+header{
+ padding:16px;
+ background:#17243a;
+ text-align:center;
+ font-size:23px;
+ font-weight:bold;
+}
+.panel{padding:14px}
+label{
+ display:block;
+ margin:10px 0 5px;
+ font-weight:bold;
+}
+input{
+ width:100%;
+ padding:13px;
+ border-radius:9px;
+ border:1px solid #64748b;
+ background:#fff;
+ color:#111;
+ font-size:16px;
+}
+button{
+ padding:13px;
+ border:0;
+ border-radius:9px;
+ font-size:15px;
+ font-weight:bold;
+ cursor:pointer;
+}
+.row{
+ display:flex;
+ gap:8px;
+ margin-top:10px;
+}
+.row button{flex:1}
+.primary{
+ background:#16a34a;
+ color:white;
+ width:100%;
+ margin-top:12px;
+}
+.secondary{
+ background:#2563eb;
+ color:white;
+}
+.swap{
+ background:#334155;
+ color:white;
+}
+.google{
+ background:#fbbc04;
+ color:#111;
+ width:100%;
+ margin-top:12px;
+}
+#map{
+ height:45vh;
+ min-height:280px;
+ width:100%;
+}
+#result{
+ padding:12px;
+ background:#1e293b;
+ border-radius:9px;
+ margin-top:12px;
+ line-height:1.7;
+}
+small{
+ display:block;
+ color:#cbd5e1;
+ padding:10px 14px;
+}
+</style>
 </head>
+
 <body>
-  <h1>Welcome to Allinallapp</h1>
-  <p>Free Maps & Navigation</p>
+
+<header>🗺️ Allinallapp Maps</header>
+
+<div class="panel">
+
+<label for="pickup">📍 Pickup Location</label>
+<input id="pickup"
+placeholder="Example: Sholinganallur Chennai">
+
+<label for="drop">🎯 Drop Location</label>
+<input id="drop"
+placeholder="Example: Madurai Tamil Nadu">
+
+<div class="row">
+<button class="secondary" onclick="useGPS()">
+📍 My Location
+</button>
+
+<button class="swap" onclick="swapPlaces()">
+🔄 Swap
+</button>
+</div>
+
+<button class="primary" onclick="showRoute()">
+🚗 Show Route
+</button>
+
+<div id="result" role="status" aria-live="polite">
+Enter Pickup and Drop locations.
+</div>
+
+</div>
+
+<div id="map"></div>
+
+<div class="panel">
+<button class="google" onclick="openGoogle()">
+🧭 Open in Google Maps
+</button>
+</div>
+
+<small>
+Map © OpenStreetMap contributors.
+Routing powered by OSRM.
+</small>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+const map=L.map("map").setView([12.9,80.22],11);
+
+L.tileLayer(
+ "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+ {
+  maxZoom:19,
+  attribution:'© OpenStreetMap contributors'
+ }
+).addTo(map);
+
+let pickupPoint=null;
+let dropPoint=null;
+let routeLine=null;
+let markers=[];
+let gpsSelected=false;
+
+const pickup=document.getElementById("pickup");
+const drop=document.getElementById("drop");
+const result=document.getElementById("result");
+
+function status(text){
+ result.textContent=text;
+}
+
+function clearMap(){
+ if(routeLine){
+  map.removeLayer(routeLine);
+  routeLine=null;
+ }
+ markers.forEach(m=>map.removeLayer(m));
+ markers=[];
+}
+
+function swapPlaces(){
+ const text=pickup.value;
+ pickup.value=drop.value;
+ drop.value=text;
+
+ const point=pickupPoint;
+ pickupPoint=dropPoint;
+ dropPoint=point;
+
+ gpsSelected=false;
+ clearMap();
+ status("Locations swapped. Tap Show Route.");
+}
+
+function useGPS(){
+ if(!navigator.geolocation){
+  status("GPS not supported.");
+  return;
+ }
+
+ status("Getting GPS location...");
+
+ navigator.geolocation.getCurrentPosition(
+  position=>{
+   pickupPoint={
+    lat:position.coords.latitude,
+    lon:position.coords.longitude
+   };
+
+   pickup.value="My Current Location";
+   gpsSelected=true;
+
+   map.setView(
+    [pickupPoint.lat,pickupPoint.lon],14
+   );
+
+   status("GPS selected. Enter Drop location.");
+  },
+  error=>{
+   status("GPS unavailable. Allow location permission.");
+  },
+  {
+   enableHighAccuracy:true,
+   timeout:15000
+  }
+ );
+}
+
+async function searchPlace(text){
+ const url=
+  "https://nominatim.openstreetmap.org/search?"+
+  new URLSearchParams({
+   q:text,
+   format:"json",
+   limit:"1"
+  });
+
+ const response=await fetch(url);
+
+ if(!response.ok){
+  throw Error("Location search unavailable");
+ }
+
+ const data=await response.json();
+
+ if(!data.length){
+  throw Error("Location not found: "+text);
+ }
+
+ return {
+  lat:Number(data[0].lat),
+  lon:Number(data[0].lon)
+ };
+}
+
+function wait(ms){
+ return new Promise(resolve=>setTimeout(resolve,ms));
+}
+
+async function showRoute(){
+ const startText=pickup.value.trim();
+ const endText=drop.value.trim();
+
+ if(!startText||!endText){
+  status("Please enter Pickup and Drop.");
+  return;
+ }
+
+ status("Finding route...");
+
+ try{
+  // Search only when user taps Show Route.
+  if(!(gpsSelected&&pickupPoint)){
+   pickupPoint=await searchPlace(startText);
+  }
+
+  // Respect public search service rate limit.
+  await wait(1100);
+
+  dropPoint=await searchPlace(endText);
+
+  const coords=
+   pickupPoint.lon+","+pickupPoint.lat+";"+
+   dropPoint.lon+","+dropPoint.lat;
+
+  const url=
+   "https://router.project-osrm.org/route/v1/driving/"+
+   coords+
+   "?overview=full&geometries=geojson";
+
+  const response=await fetch(url);
+
+  if(!response.ok){
+   throw Error("Routing service unavailable");
+  }
+
+  const data=await response.json();
+
+  if(data.code!=="Ok"||!data.routes.length){
+   throw Error("No driving route found");
+  }
+
+  const route=data.routes[0];
+
+  const points=route.geometry.coordinates.map(
+   p=>[p[1],p[0]]
+  );
+
+  clearMap();
+
+  routeLine=L.polyline(points,{
+   color:"#2563eb",
+   weight:6
+  }).addTo(map);
+
+  markers.push(
+   L.marker([pickupPoint.lat,pickupPoint.lon])
+    .addTo(map).bindPopup("Pickup")
+  );
+
+  markers.push(
+   L.marker([dropPoint.lat,dropPoint.lon])
+    .addTo(map).bindPopup("Drop")
+  );
+
+  map.fitBounds(routeLine.getBounds(),{
+   padding:[30,30]
+  });
+
+  const km=(route.distance/1000).toFixed(1);
+  const mins=Math.round(route.duration/60);
+
+  status(
+   "✅ Route Ready\n"+
+   "Distance: "+km+" km\n"+
+   "Estimated Time: "+mins+" minutes"
+  );
+
+  result.style.whiteSpace="pre-line";
+
+ }catch(error){
+  status("⚠️ "+error.message);
+ }
+}
+
+function openGoogle(){
+ if(!pickup.value.trim()||!drop.value.trim()){
+  status("Enter Pickup and Drop first.");
+  return;
+ }
+
+ const origin=pickupPoint
+  ? pickupPoint.lat+","+pickupPoint.lon
+  : pickup.value.trim();
+
+ const destination=dropPoint
+  ? dropPoint.lat+","+dropPoint.lon
+  : drop.value.trim();
+
+ const params=new URLSearchParams({
+  api:"1",
+  origin:origin,
+  destination:destination,
+  travelmode:"driving"
+ });
+
+ window.open(
+  "https://www.google.com/maps/dir/?"+
+  params.toString(),
+  "_blank"
+ );
+}
+
+// Reset cached coordinates if user edits a field.
+pickup.addEventListener("input",()=>{
+ pickupPoint=null;
+ gpsSelected=false;
+});
+
+drop.addEventListener("input",()=>{
+ dropPoint=null;
+});
+</script>
+
 </body>
 </html>
