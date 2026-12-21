@@ -80,9 +80,7 @@ button{
  cursor:pointer;
 }
 
-button:disabled{
- opacity:.45;
-}
+button:disabled{opacity:.45}
 
 .row{
  display:flex;
@@ -92,30 +90,11 @@ button:disabled{
 
 .row button{flex:1}
 
-.green{
- background:#16a34a;
- color:white;
-}
-
-.blue{
- background:#2563eb;
- color:white;
-}
-
-.red{
- background:#dc2626;
- color:white;
-}
-
-.yellow{
- background:#fbbc04;
- color:black;
-}
-
-.gray{
- background:#475569;
- color:white;
-}
+.green{background:#16a34a;color:white}
+.blue{background:#2563eb;color:white}
+.red{background:#dc2626;color:white}
+.yellow{background:#fbbc04;color:black}
+.gray{background:#475569;color:white}
 
 .full{
  width:100%;
@@ -179,9 +158,14 @@ class="suggestions"></div>
 </button>
 
 <button class="green" onclick="showRoute()">
-🚗 Show Route
+🚗 Refresh Route
 </button>
 </div>
+
+<p class="small">
+Route automatically appears when both locations
+are selected.
+</p>
 
 </div>
 
@@ -189,7 +173,7 @@ class="suggestions"></div>
 
 <div class="card">
 <h3>💰 Estimated Fare</h3>
-<div id="status">Enter Pickup and Drop.</div>
+<div id="status">Select Pickup and Drop.</div>
 </div>
 
 <div class="card">
@@ -225,18 +209,16 @@ Ride not started.
 </div>
 
 <div class="card">
-
 <h3>🏁 Final Fare Review</h3>
 
 <p id="finalFare">
-Complete a ride to see the GPS fare.
+Complete a ride to see GPS fare.
 </p>
 
 <p class="small">
-Google Routes API verification is not yet connected.
-Do not collect final payment from this prototype.
+Google Routes API verification is not connected.
+Final customer payment requires verification.
 </p>
-
 </div>
 
 <div class="card">
@@ -253,8 +235,8 @@ max="10000"
 step="0.5">
 
 <p class="small">
-This rate is for local testing only.
-A secure admin system is required for real bookings.
+Demo rate only. A secure admin backend is
+required for real bookings.
 </p>
 
 <button class="yellow full"
@@ -267,16 +249,16 @@ onclick="openGoogleMaps()">
 <div class="panel small">
 © OpenStreetMap contributors.
 Routing by OSRM.
-Location search by Photon.
+Search by Photon.
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
 </script>
 
 <script>
-const map = L.map("map").setView(
- [12.9,80.22],11
-);
+"use strict";
+
+const map=L.map("map").setView([12.9,80.22],11);
 
 L.tileLayer(
  "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -294,6 +276,7 @@ let pickupPoint=null;
 let dropPoint=null;
 let pickupSelected=null;
 let dropSelected=null;
+
 let routeLine=null;
 let markers=[];
 let routeReady=false;
@@ -305,6 +288,9 @@ let lastGPS=null;
 let rideRate=15;
 let gpsLine=null;
 let gpsProblem=false;
+
+let autoRouteTimer=null;
+let routeVersion=0;
 
 const timers={};
 const tokens={pickup:0,drop:0};
@@ -338,6 +324,7 @@ function clearRoute(){
 
  markers.forEach(m=>map.removeLayer(m));
  markers=[];
+
  routeReady=false;
 
  document.getElementById("startBtn").disabled=true;
@@ -345,7 +332,26 @@ function clearRoute(){
 
 function invalidateRoute(){
  if(rideActive)return;
+
+ routeVersion++;
+ clearTimeout(autoRouteTimer);
  clearRoute();
+}
+
+function autoShowRoute(){
+ if(rideActive)return;
+
+ clearTimeout(autoRouteTimer);
+
+ if(!pickup.value.trim()||!drop.value.trim()){
+  return;
+ }
+
+ autoRouteTimer=setTimeout(()=>{
+  if(!rideActive){
+   showRoute();
+  }
+ },500);
 }
 
 function placeLabel(p){
@@ -394,14 +400,17 @@ async function searchSuggestions(query){
 }
 
 function choosePlace(id,place){
- const input=document.getElementById(id);
+ if(rideActive)return;
 
+ const input=document.getElementById(id);
  input.value=place.name;
 
  const point={
   lat:place.lat,
   lon:place.lon
  };
+
+ invalidateRoute();
 
  if(id==="pickup"){
   pickupPoint=point;
@@ -411,18 +420,20 @@ function choosePlace(id,place){
   dropSelected=place.name;
  }
 
- invalidateRoute();
-
  map.setView([point.lat,point.lon],13);
 
  document.getElementById(
   id+"Suggestions"
  ).replaceChildren();
 
- status("Location selected. Tap Show Route.");
+ status("Location selected. Calculating route...");
+
+ autoShowRoute();
 }
 
 function useCurrentLocation(){
+ if(rideActive)return;
+
  if(!navigator.geolocation){
   status("GPS not supported.");
   return;
@@ -432,6 +443,8 @@ function useCurrentLocation(){
 
  navigator.geolocation.getCurrentPosition(
   pos=>{
+   invalidateRoute();
+
    pickupPoint={
     lat:pos.coords.latitude,
     lon:pos.coords.longitude
@@ -439,8 +452,6 @@ function useCurrentLocation(){
 
    pickup.value="My Current Location";
    pickupSelected="My Current Location";
-
-   invalidateRoute();
 
    document.getElementById(
     "pickupSuggestions"
@@ -451,6 +462,8 @@ function useCurrentLocation(){
    );
 
    status("Current location selected.");
+
+   autoShowRoute();
   },
   ()=>{
    status("GPS permission denied or unavailable.");
@@ -524,6 +537,10 @@ function setupSearch(id){
  input.addEventListener("focus",display);
 
  input.addEventListener("input",()=>{
+  if(rideActive)return;
+
+  invalidateRoute();
+
   if(id==="pickup"){
    pickupPoint=null;
    pickupSelected=null;
@@ -532,7 +549,6 @@ function setupSearch(id){
    dropSelected=null;
   }
 
-  invalidateRoute();
   display();
  });
 
@@ -547,6 +563,8 @@ setupSearch("drop");
 function swapPlaces(){
  if(rideActive)return;
 
+ invalidateRoute();
+
  const text=pickup.value;
  pickup.value=drop.value;
  drop.value=text;
@@ -559,9 +577,9 @@ function swapPlaces(){
  pickupSelected=dropSelected;
  dropSelected=name;
 
- clearRoute();
+ status("Locations swapped.");
 
- status("Locations swapped. Tap Show Route.");
+ autoShowRoute();
 }
 
 async function geocode(query){
@@ -610,25 +628,31 @@ async function showRoute(){
   return;
  }
 
+ const version=++routeVersion;
+
  status("Finding route...");
 
  try{
-  if(!pickupPoint||pickupSelected!==startText){
-   pickupPoint=await geocode(startText);
-   pickupSelected=startText;
+  let start=pickupPoint;
+  let end=dropPoint;
+
+  if(!start||pickupSelected!==startText){
+   start=await geocode(startText);
   }
 
-  // Respect public search service request limits.
-  await new Promise(r=>setTimeout(r,1100));
+  if(!end||dropSelected!==endText){
+   if(!start||pickupSelected!==startText){
+    await new Promise(r=>setTimeout(r,1100));
+   }
 
-  if(!dropPoint||dropSelected!==endText){
-   dropPoint=await geocode(endText);
-   dropSelected=endText;
+   end=await geocode(endText);
   }
+
+  if(version!==routeVersion||rideActive)return;
 
   const coords=
-   pickupPoint.lon+","+pickupPoint.lat+";"+
-   dropPoint.lon+","+dropPoint.lat;
+   start.lon+","+start.lat+";"+
+   end.lon+","+end.lat;
 
   const url=
    "https://router.project-osrm.org/route/v1/driving/"+
@@ -642,11 +666,18 @@ async function showRoute(){
 
   const data=await response.json();
 
+  if(version!==routeVersion||rideActive)return;
+
   if(data.code!=="Ok"||!data.routes.length){
    throw Error("No road route found.");
   }
 
   clearRoute();
+
+  pickupPoint=start;
+  dropPoint=end;
+  pickupSelected=startText;
+  dropSelected=endText;
 
   const route=data.routes[0];
 
@@ -660,12 +691,12 @@ async function showRoute(){
   }).addTo(map);
 
   markers.push(
-   L.marker([pickupPoint.lat,pickupPoint.lon])
+   L.marker([start.lat,start.lon])
    .addTo(map).bindPopup("Pickup")
   );
 
   markers.push(
-   L.marker([dropPoint.lat,dropPoint.lon])
+   L.marker([end.lat,end.lon])
    .addTo(map).bindPopup("Drop")
   );
 
@@ -688,7 +719,9 @@ async function showRoute(){
   document.getElementById("startBtn").disabled=false;
 
  }catch(e){
-  status("⚠️ "+e.message);
+  if(version===routeVersion){
+   status("⚠️ "+e.message);
+  }
  }
 }
 
@@ -809,6 +842,10 @@ function startRide(){
  document.getElementById("startBtn").disabled=true;
  document.getElementById("stopBtn").disabled=false;
  document.getElementById("kmRate").disabled=true;
+
+ pickup.disabled=true;
+ drop.disabled=true;
+
  document.getElementById("tripStatus").textContent=
   "Waiting for GPS...";
 
@@ -839,6 +876,9 @@ function completeRide(){
 
  document.getElementById("stopBtn").disabled=true;
  document.getElementById("kmRate").disabled=false;
+
+ pickup.disabled=false;
+ drop.disabled=false;
 
  document.getElementById("tripStatus").textContent=
   "Ride Complete";
@@ -891,4 +931,4 @@ window.addEventListener("beforeunload",e=>{
 </script>
 
 </body>
-</html> 
+</html>
